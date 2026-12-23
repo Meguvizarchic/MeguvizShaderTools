@@ -37,4 +37,4 @@ mgst reflect --spirv shader-output/shader.spv --out reflection.json
 - [CMake 集成示例](examples/external_consumer/)
 - [宿主机工具契约与架构决策](docs/adr/0001-host-contract.md)
 
-[MIT 许可证](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md)
+[AGPL-3.0 + NO CLAUDE Strict License (AGPLNC-3.0-Strict)](LICENSE)（`LicenseRef-AGPLNC-3.0-Strict`） · [第三方声明](THIRD_PARTY_NOTICES.md)

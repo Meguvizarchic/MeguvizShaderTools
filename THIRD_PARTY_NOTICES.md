@@ -1,5 +1,7 @@
 # Third-party sources
 
+Project-owned code is licensed under AGPL-3.0 + NO CLAUDE Strict License (AGPLNC-3.0-Strict) (SPDX: LicenseRef-AGPLNC-3.0-Strict, see LICENSE). Third-party components below retain their upstream licenses.
+
 The host executable statically links these exact, unmodified source revisions.
 Their full license texts are installed in `share/MeguvizShaderTools/licenses`.
 
