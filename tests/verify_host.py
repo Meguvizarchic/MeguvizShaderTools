@@ -295,6 +295,58 @@ bad_macro["manifest_hash"] = digest(canonical(bad_macro).encode("utf-8"))
 put(OUT / "ncnn-pack-bad-macro/manifest.json", bad_macro)
 run("verify", "--pack", OUT / "ncnn-pack-bad-macro", code=4)
 
+# Phase 3: native-vulkan vulkan1.2 + custom entry_point and parallel compile-batch (--jobs).
+vk12 = copy.deepcopy(request)
+vk12["target_env"] = "vulkan1.2"
+vk12["entry_point"] = "custom_entry"
+vk12["logical_shader_id"] = "fixture/vk12-custom"
+put(case / "vk12.json", vk12)
+vk12_art = run("compile", "--request", case / "vk12.json", "--out-dir", OUT / "artifacts/vk12")["result"]
+assert vk12_art["target_env"] == "vulkan1.2" and vk12_art["entry_point"] == "custom_entry"
+run("validate", "--spirv", OUT / "artifacts/vk12/shader.spv", "--target-env", "vulkan1.2")
+assert run("compile", "--request", case / "vk12.json", "--out-dir", OUT / "artifacts/vk12", "--reuse")["reused_existing"]
+ncnn_bad_entry = copy.deepcopy(ncnn)
+ncnn_bad_entry["entry_point"] = "custom_entry"
+put(case / "ncnn-bad-entry.json", ncnn_bad_entry)
+run("compile", "--request", case / "ncnn-bad-entry.json", "--out-dir", OUT / "ncnn-bad-entry", code=3)
+bad_entry = copy.deepcopy(request)
+bad_entry["entry_point"] = "123invalid"
+put(case / "bad-entry.json", bad_entry)
+run("compile", "--request", case / "bad-entry.json", "--out-dir", OUT / "bad-entry", code=3)
+
+batch_manifest = {
+    "schema_version": 1,
+    "items": [
+        {"request": str(case / "request.json"), "out_dir": "item0"},
+        {"request": str(case / "vk12.json"), "out_dir": "item1"},
+        {"request": str(case / "ncnn.json"), "out_dir": "item2"},
+        {"request": str(case / "ncnn-mixed.json"), "out_dir": "item3"},
+    ],
+}
+put(case / "batch.json", batch_manifest)
+batch_res = run("compile-batch", "--batch", case / "batch.json", "--out-dir", OUT / "batch-out", "--jobs", "4")
+assert not batch_res["reused_existing"]
+assert batch_res["result"]["compiled_count"] == 4 and batch_res["result"]["reused_count"] == 0
+assert batch_res["result"]["items"][0]["spirv_sha256"] == a["spirv_sha256"]
+assert batch_res["result"]["items"][1]["spirv_sha256"] == vk12_art["spirv_sha256"]
+assert batch_res["result"]["items"][2]["spirv_sha256"] == ncnn_artifact["spirv_sha256"]
+assert batch_res["result"]["items"][3]["spirv_sha256"] == mixed_art["spirv_sha256"]
+batch_reused = run("compile-batch", "--batch", case / "batch.json", "--out-dir", OUT / "batch-out", "--jobs", "4", "--reuse")
+assert batch_reused["reused_existing"] and batch_reused["result"]["reused_count"] == 4 and batch_reused["result"]["compiled_count"] == 0
+dup_batch = {"schema_version": 1, "items": [{"request": "request.json", "out_dir": "dup"}, {"request": "vk12.json", "out_dir": "dup"}]}
+put(case / "dup-batch.json", dup_batch)
+run("compile-batch", "--batch", case / "dup-batch.json", "--out-dir", OUT / "dup-out", "--jobs", "2", code=4)
+nested_batch = {"schema_version": 1, "items": [{"request": "request.json", "out_dir": "nest"}, {"request": "vk12.json", "out_dir": "nest/sub"}]}
+put(case / "nested-batch.json", nested_batch)
+run("compile-batch", "--batch", case / "nested-batch.json", "--out-dir", OUT / "nested-out", "--jobs", "2", code=4)
+broken_src = case / "broken.comp"
+broken_src.write_text("#version 450\nvoid main() { syntax error; }\n", encoding="utf-8")
+broken_req = copy.deepcopy(request)
+broken_req["source"] = {"path": "broken.comp", "sha256": digest(broken_src.read_bytes())}
+put(case / "broken-req.json", broken_req)
+run("compile", "--request", case / "broken-req.json", "--out-dir", OUT / "broken-out/item", code=5)
+assert not any(p.name.startswith("item.tmp-") for p in (OUT / "broken-out").iterdir()) if (OUT / "broken-out").exists() else True
+
 summary = {"status": "PASS", "tool_sha256": digest(EXE.read_bytes()), "command_count": len(RECORDS),
            "toolchain_lock_hash": LOCKHASH, "pack": str(OUT / "pack"),
            "pack_manifest_sha256": digest((OUT / "pack/manifest.json").read_bytes()),

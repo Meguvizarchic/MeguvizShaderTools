@@ -61,12 +61,16 @@
       "type": "string"
     },
     "entry_point": {
-      "const": "main"
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
     },
     "target_env": {
       "enum": [
         "vulkan1.0",
         "vulkan1.1",
+        "vulkan1.2",
         "vulkan1.3"
       ]
     },
@@ -99,5 +103,33 @@
     "ncnn_revision": {
       "type": "string"
     }
-  }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "profile_id": {
+            "const": "ncnn-compat"
+          }
+        },
+        "required": [
+          "profile_id"
+        ]
+      },
+      "then": {
+        "properties": {
+          "entry_point": {
+            "const": "main"
+          },
+          "target_env": {
+            "enum": [
+              "vulkan1.0",
+              "vulkan1.1",
+              "vulkan1.3"
+            ]
+          }
+        }
+      }
+    }
+  ]
 }
