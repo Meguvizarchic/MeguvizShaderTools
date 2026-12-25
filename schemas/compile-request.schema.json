@@ -89,7 +89,12 @@
     },
     "optimization_passes": {
       "type": "array",
-      "maxItems": 0
+      "maxItems": 1,
+      "items": {
+        "enum": [
+          "safe-perf"
+        ]
+      }
     },
     "resource_recipe": {
       "type": "string"

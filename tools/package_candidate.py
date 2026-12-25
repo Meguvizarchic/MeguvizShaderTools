@@ -9,19 +9,35 @@
 import argparse
 import hashlib
 import json
+import os
 import pathlib
+import platform
+import stat
 import subprocess
 import zipfile
+
+def host_id():
+    sys_name = platform.system().lower()
+    machine = platform.machine().lower()
+    arch = "x86_64" if machine in ("x86_64", "amd64") else "arm64" if machine in ("arm64", "aarch64") else machine
+    if sys_name == "windows":
+        return f"windows-{arch}"
+    if sys_name == "darwin":
+        return f"macos-{arch}"
+    return f"{sys_name}-{arch}"
 
 p=argparse.ArgumentParser()
 p.add_argument("--prefix",type=pathlib.Path,required=True)
 p.add_argument("--out",type=pathlib.Path,required=True)
 args=p.parse_args()
 prefix=args.prefix.resolve()
-exe=prefix/'bin/mgst.exe'
+is_win=platform.system().lower()=='windows'
+exe=prefix/('bin/mgst.exe' if is_win else 'bin/mgst')
+if not exe.is_file():
+    raise SystemExit(f'mgst executable not found under {prefix / "bin"}')
 version=json.loads(subprocess.check_output([str(exe),'--version-json'],text=True,encoding='utf-8'))['result']
 share=prefix/'share/MeguvizShaderTools'
-receipt={'schema_version':1,'host':'windows-x86_64','executable_sha256':hashlib.sha256(exe.read_bytes()).hexdigest(),'effective_toolchain_lock':version['dependencies'],'toolchain_lock_hash':version['toolchain_lock_hash'],'qualified_scope':'host static compile/validate/reflect/package only','gpu_qualified':False,'no_runtime_compiler_qualified':False}
+receipt={'schema_version':1,'host':host_id(),'executable_sha256':hashlib.sha256(exe.read_bytes()).hexdigest(),'effective_toolchain_lock':version['dependencies'],'toolchain_lock_hash':version['toolchain_lock_hash'],'qualified_scope':'host static compile/validate/reflect/package only','gpu_qualified':False,'no_runtime_compiler_qualified':False}
 (share/'build-receipt.json').write_text(json.dumps(receipt,sort_keys=True,indent=2)+'\n')
 sbom={'spdxVersion':'SPDX-2.3','dataLicense':'CC0-1.0','SPDXID':'SPDXRef-DOCUMENT','name':'MeguvizShaderTools-host-candidate','documentNamespace':'urn:meguviz:mgst:'+receipt['executable_sha256'],'creationInfo':{'creators':['Tool: mgst-package-0.1'],'created':'2026-10-28T00:00:00Z'},'packages':[]}
 for name,pin in version['dependencies']['libraries'].items():
@@ -34,6 +50,7 @@ if args.out.exists():raise SystemExit('immutable archive exists')
 with zipfile.ZipFile(args.out,'x',zipfile.ZIP_DEFLATED,compresslevel=9) as z:
  for file in sorted(prefix.rglob('*')):
   if file.is_file():
-   info=zipfile.ZipInfo(file.relative_to(prefix).as_posix(),date_time=(1980,1,2,0,0,0));info.compress_type=zipfile.ZIP_DEFLATED;info.external_attr=0o644<<16
+   mode = 0o755 if file == exe or (not is_win and (file.stat().st_mode & 0o111)) else 0o644
+   info=zipfile.ZipInfo(file.relative_to(prefix).as_posix(),date_time=(1980,1,2,0,0,0));info.compress_type=zipfile.ZIP_DEFLATED;info.external_attr=(stat.S_IFREG|mode)<<16
    z.writestr(info,file.read_bytes())
 print(json.dumps({'archive':str(args.out),'bytes':args.out.stat().st_size,'sha256':hashlib.sha256(args.out.read_bytes()).hexdigest(),'toolchain_lock_hash':version['toolchain_lock_hash']}))
