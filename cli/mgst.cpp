@@ -35,7 +35,7 @@ namespace fs=std::filesystem;
 static J source_lock(){return Parser(mgst_lock_json).parse();}
 static J lock(){J l=source_lock();l["host_build"]=J::O{{"implementation_sha256",mgst_implementation_sha256},{"compiler_id",mgst_compiler_id},{"compiler_version",mgst_compiler_version},{"compiler_sha256",mgst_compiler_sha256},{"build_config",mgst_build_config},{"cxx_standard",17},{"runtime","static"}};return l;}
 static const std::string& lockhash(){static const std::string h=hash(lock());return h;}
-static J version(){return J::O{{"version","0.1.0-dev"},{"cli_protocol",1},{"toolchain_lock_hash",lockhash()},{"dependencies",lock()},{"host",
+static J version(){return J::O{{"version","1.2.3"},{"cli_protocol",1},{"toolchain_lock_hash",lockhash()},{"dependencies",lock()},{"host",
 #ifdef _WIN32
 "windows-x86_64"
 #elif defined(__linux__)

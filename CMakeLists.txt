@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(MeguvizShaderTools VERSION 0.1.0 LANGUAGES C CXX)
+project(MeguvizShaderTools VERSION 1.2.3 LANGUAGES C CXX)
 if(ANDROID OR CMAKE_CROSSCOMPILING)
   message(FATAL_ERROR "mgst is a host tool; use a native host build")
 endif()

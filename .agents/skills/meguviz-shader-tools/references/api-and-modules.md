@@ -1,6 +1,6 @@
 # MeguvizShaderTools API 与模块速查
 
-本文档汇总 `MeguvizShaderTools`（`0.1.0` / `--version-json` 输出 `0.1.0-dev`）的宿主机依赖、CMake 封装宏、CLI 全子命令、退出码以及 `native-vulkan` 与 `ncnn-compat` 两条编译规范的完整规则。
+本文档汇总 `MeguvizShaderTools`（`1.2.3` / `--version-json` 输出 `1.2.3`）的宿主机依赖、CMake 封装宏、CLI 全子命令、退出码以及 `native-vulkan` 与 `ncnn-compat` 两条编译规范的完整规则。
 
 ## 1. 宿主机依赖与 CMake 接口
 

@@ -2,7 +2,7 @@
 
 # MeguvizShaderTools
 
-用于宿主机离线构建 Vulkan 着色器的命令行工具（包版本 `0.1.0`，`mgst --version-json` 输出 `0.1.0-dev`）。将 GLSL 编译为 SPIR-V，完成二进制校验与资源反射，并把着色器产物打包供应用按需加载。
+用于宿主机离线构建 Vulkan 着色器的命令行工具（当前版本 `1.2.3`，`mgst --version-json` 输出 `1.2.3`）。将 GLSL 编译为 SPIR-V，完成二进制校验与资源反射，并把着色器产物打包供应用按需加载。
 
 - 离线编译、验证和反射 SPIR-V，不依赖宿主机安装 GPU 驱动，且对 `MeguvizCompute` / `MeguvizRIFE` / `MeguvizMedia` 零反向依赖。
 - 面向通用管线的 `native-vulkan` 支持 `vulkan1.0`–`vulkan1.3`（含 `vulkan1.2` / SPIR-V 1.5）与自定义 `entry_point`；`ncnn-compat` 严格校验描述符绑定、`parameter` 推送常量与特化常量布局。

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "project": "MeguvizShaderTools",
-  "version": "0.1.0",
+  "version": "1.2.3",
   "profile": "bil-rife-ncnn-android",
   "status": "HOST_CONTRACTS_VERIFIED_CROSS_PLATFORM",
   "as_of_utc": "2026-12-25T00:00:00Z",

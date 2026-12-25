@@ -76,7 +76,7 @@ else:
   dep_lines=[line.strip().split()[0] for line in dependencies.splitlines() if line.strip()]
 if any('vulkan' in line.lower() for line in dep_lines):raise SystemExit('unexpected Vulkan runtime import')
 (evidence/'dependents.txt').write_text(dependencies,encoding='utf-8')
-archive=root/'out'/('MeguvizShaderTools-0.1.0-'+args.generation+'-'+host+'.zip')
+archive=root/'out'/('MeguvizShaderTools-1.2.3-'+args.generation+'-'+host+'.zip')
 run([sys.executable,root/'tools/package_candidate.py','--prefix',prefix,'--out',archive])
 run([sys.executable,root/'tools/verify_release.py','--prefix',prefix,'--report',evidence/'release-check.json'])
 pack_dir=pathlib.Path((consumer/'current-pack.txt').read_text(encoding='utf-8').strip())

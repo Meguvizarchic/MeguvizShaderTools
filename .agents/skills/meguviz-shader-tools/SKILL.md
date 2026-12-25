@@ -1,11 +1,11 @@
 ---
 name: meguviz-shader-tools
-description: 在 CMake、C/C++ 或 Vulkan 工程中构建并接入 MeguvizShaderTools（0.1.0，命令行工具 mgst），或将运行期 glslang 编译、旧版着色器构建脚本迁移到离线编译、SPIR-V 校验反射、ncnn ABI 检查与 Shaderpack 打包流程。当需要生成 compile-request、获取 toolchain_lock_hash、调用 mgst_compile_shaderpack 或排查 ncnn-compat 布局约束与严格 JSON 报错时触发；运行期加载 Shaderpack 与调度计算转交 MeguvizCompute。
+description: 在 CMake、C/C++ 或 Vulkan 工程中构建并接入 MeguvizShaderTools（1.2.3，命令行工具 mgst），或将运行期 glslang 编译、旧版着色器构建脚本迁移到离线编译、SPIR-V 校验反射、ncnn ABI 检查与 Shaderpack 打包流程。当需要生成 compile-request、获取 toolchain_lock_hash、调用 mgst_compile_shaderpack 或排查 ncnn-compat 布局约束与严格 JSON 报错时触发；运行期加载 Shaderpack 与调度计算转交 MeguvizCompute。
 ---
 
 # MeguvizShaderTools 接入与迁移
 
-`MeguvizShaderTools`（包版本 `0.1.0`，`mgst --version-json` 输出 `0.1.0-dev`）是宿主端离线 Vulkan 着色器编译、SPIR-V 校验反射与 Shaderpack 打包工具，不依赖目标 GPU 设备即可完成确定性构建与静态检查。
+`MeguvizShaderTools`（当前版本 `1.2.3`，`mgst --version-json` 输出 `1.2.3`）是宿主端离线 Vulkan 着色器编译、SPIR-V 校验反射与 Shaderpack 打包工具，不依赖目标 GPU 设备即可完成确定性构建与静态检查。
 
 ## 第 1 阶段：盘点工程现状
 
