@@ -9,7 +9,7 @@
 // Derived from Tencent/ncnn 7e36d25, BSD-3-Clause. See THIRD_PARTY_NOTICES.md.
 static TBuiltInResource get_default_TBuiltInResource()
 {
-    TBuiltInResource resource;
+    TBuiltInResource resource = *GetDefaultResources();
 
     resource.maxLights = 32;
     resource.maxClipPlanes = 6;
