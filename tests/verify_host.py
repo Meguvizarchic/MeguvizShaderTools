@@ -250,6 +250,51 @@ shutil.copytree(OUT / "artifacts/native", OUT / "corrupt-reuse")
 run("compile", "--request", case / "request.json", "--out-dir", OUT / "corrupt-reuse", "--reuse", code=8)
 assert digest((OUT / "artifacts/native/shader.spv").read_bytes()) == a["spirv_sha256"]
 
+# ncnn-compat artifacts emit full execution bindings (effective_options, target_facts, target_facts_hash)
+# and survive pack + verify + reuse; tampering or partial triplets are rejected.
+ncnn_artifact = json.loads((OUT / "artifacts/ncnn/artifact.json").read_text(encoding="utf-8"))
+assert ncnn_artifact["effective_options"] == ncnn["effective_options"]
+assert ncnn_artifact["target_facts"] == ncnn["target_facts"]
+assert ncnn_artifact["target_facts_hash"] == digest(canonical(ncnn["target_facts"]).encode("utf-8"))
+ncnn_mixed = copy.deepcopy(ncnn)
+ncnn_mixed["effective_options"] = {"use_fp16_storage": True, "use_fp16_packed": True, "use_fp16_arithmetic": False}
+ncnn_mixed["target_facts"]["support_fp16_storage"] = True
+ncnn_mixed["numeric_profile"] = "fp16-storage-fp32-arithmetic"
+put(case / "ncnn-mixed.json", ncnn_mixed)
+mixed_art = run("compile", "--request", case / "ncnn-mixed.json", "--out-dir", OUT / "artifacts/ncnn-mixed")["result"]
+assert mixed_art["effective_options"] == ncnn_mixed["effective_options"]
+assert mixed_art["target_facts"] == ncnn_mixed["target_facts"]
+assert mixed_art["target_facts_hash"] == digest(canonical(ncnn_mixed["target_facts"]).encode("utf-8"))
+put(case / "ncnn-index.json", {"schema_version": 1, "profile_id": "ncnn-compat", "profile_version": "20261020",
+                               "artifacts": ["ncnn", "ncnn-mixed"]})
+run("pack", "--index", case / "ncnn-index.json", "--artifacts", OUT / "artifacts", "--out-dir", OUT / "ncnn-pack")
+ncnn_manifest = run("verify", "--pack", OUT / "ncnn-pack")["result"]
+assert len(ncnn_manifest["artifacts"]) == 2
+assert run("compile", "--request", case / "ncnn.json", "--out-dir", OUT / "artifacts/ncnn", "--reuse")["reused_existing"]
+assert run("pack", "--index", case / "ncnn-index.json", "--artifacts", OUT / "artifacts", "--out-dir", OUT / "ncnn-pack", "--reuse")["reused_existing"]
+shutil.copytree(OUT / "ncnn-pack", OUT / "ncnn-pack-tampered-facts")
+tampered = json.loads((OUT / "ncnn-pack-tampered-facts/manifest.json").read_text(encoding="utf-8"))
+tampered["artifacts"][0]["target_facts_hash"] = "1" * 64
+tampered.pop("manifest_hash", None)
+tampered["manifest_hash"] = digest(canonical(tampered).encode("utf-8"))
+put(OUT / "ncnn-pack-tampered-facts/manifest.json", tampered)
+run("verify", "--pack", OUT / "ncnn-pack-tampered-facts", code=8)
+shutil.copytree(OUT / "ncnn-pack", OUT / "ncnn-pack-partial-binding")
+partial = json.loads((OUT / "ncnn-pack-partial-binding/manifest.json").read_text(encoding="utf-8"))
+partial["artifacts"][0].pop("target_facts_hash")
+partial.pop("manifest_hash", None)
+partial["manifest_hash"] = digest(canonical(partial).encode("utf-8"))
+put(OUT / "ncnn-pack-partial-binding/manifest.json", partial)
+run("verify", "--pack", OUT / "ncnn-pack-partial-binding", code=4)
+shutil.copytree(OUT / "ncnn-pack", OUT / "ncnn-pack-bad-macro")
+bad_macro = json.loads((OUT / "ncnn-pack-bad-macro/manifest.json").read_text(encoding="utf-8"))
+bad_macro["artifacts"][0]["target_facts"]["device_defines"] = [{"name": "123 bad!", "token": "1"}]
+bad_macro["artifacts"][0]["target_facts_hash"] = digest(canonical(bad_macro["artifacts"][0]["target_facts"]).encode("utf-8"))
+bad_macro.pop("manifest_hash", None)
+bad_macro["manifest_hash"] = digest(canonical(bad_macro).encode("utf-8"))
+put(OUT / "ncnn-pack-bad-macro/manifest.json", bad_macro)
+run("verify", "--pack", OUT / "ncnn-pack-bad-macro", code=4)
+
 summary = {"status": "PASS", "tool_sha256": digest(EXE.read_bytes()), "command_count": len(RECORDS),
            "toolchain_lock_hash": LOCKHASH, "pack": str(OUT / "pack"),
            "pack_manifest_sha256": digest((OUT / "pack/manifest.json").read_bytes()),
