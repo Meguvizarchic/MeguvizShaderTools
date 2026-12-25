@@ -20,4 +20,4 @@ option/extension order follows that source. Device macros are explicit ordered
 tokens supplied by the target-facts exporter, never obtained from a host GPU.
 No ncnn runtime, Vulkan loader, model weights, Android DSO, or image codec is linked.
 
-Dual-license option (2026-12-25): This project is alternatively available under the Apache 2.0-NC License (SPDX: LicenseRef-Apache-2.0-NC, see LICENSE-APACHENC). Combined SPDX: LicenseRef-AGPLNC-3.0-Strict OR LicenseRef-Apache-2.0-NC. Third-party upstream notices remain unchanged.
+Dual-license option: This project is alternatively available under the Apache 2.0-NC License (SPDX: LicenseRef-Apache-2.0-NC, see LICENSE-APACHENC). Combined SPDX: LicenseRef-AGPLNC-3.0-Strict OR LicenseRef-Apache-2.0-NC. Third-party upstream notices remain unchanged.
