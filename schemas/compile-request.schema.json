@@ -25,7 +25,9 @@
       "const": 1
     },
     "logical_shader_id": {
-      "type": "string"
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
     },
     "owner": {
       "type": "object"
@@ -39,7 +41,8 @@
       ],
       "properties": {
         "path": {
-          "type": "string"
+          "type": "string",
+          "minLength": 1
         },
         "sha256": {
           "type": "string",
@@ -49,7 +52,30 @@
     },
     "includes": {
       "type": "array",
-      "maxItems": 65536
+      "maxItems": 65536,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "path",
+          "sha256"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        }
+      }
     },
     "profile_id": {
       "enum": [
@@ -58,7 +84,8 @@
       ]
     },
     "profile_version": {
-      "type": "string"
+      "type": "string",
+      "minLength": 1
     },
     "entry_point": {
       "type": "string",
@@ -78,10 +105,12 @@
       "type": "object"
     },
     "numeric_profile": {
-      "type": "string"
+      "type": "string",
+      "minLength": 1
     },
     "toolchain_lock_hash": {
-      "type": "string"
+      "type": "string",
+      "pattern": "^(?!0{64}$)[0-9a-f]{64}$"
     },
     "required_flags": {
       "type": "array",
@@ -97,16 +126,18 @@
       }
     },
     "resource_recipe": {
-      "type": "string"
+      "type": "string",
+      "minLength": 1
     },
     "target_facts": {
-      "type": "object"
+      "$ref": "target-facts.schema.json"
     },
     "expected_abi": {
       "type": "object"
     },
     "ncnn_revision": {
-      "type": "string"
+      "type": "string",
+      "minLength": 1
     }
   },
   "allOf": [
@@ -122,7 +153,17 @@
         ]
       },
       "then": {
+        "required": [
+          "ncnn_revision",
+          "target_facts"
+        ],
         "properties": {
+          "profile_version": {
+            "const": "20261020"
+          },
+          "resource_recipe": {
+            "const": "ncnn-20261020"
+          },
           "entry_point": {
             "const": "main"
           },
@@ -132,6 +173,28 @@
               "vulkan1.1",
               "vulkan1.3"
             ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "profile_id": {
+            "const": "native-vulkan"
+          }
+        },
+        "required": [
+          "profile_id"
+        ]
+      },
+      "then": {
+        "properties": {
+          "profile_version": {
+            "const": "1"
+          },
+          "resource_recipe": {
+            "const": "glslang-default-pinned"
           }
         }
       }

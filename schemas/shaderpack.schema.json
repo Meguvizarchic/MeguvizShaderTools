@@ -12,7 +12,8 @@
     "required_flags",
     "source_closure_hash",
     "toolchain_lock_hash",
-    "artifacts"
+    "artifacts",
+    "manifest_hash"
   ],
   "properties": {
     "schema_version": {
@@ -67,6 +68,60 @@
       "$ref": "#/$defs/sha256"
     }
   },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "profile_id": {
+            "const": "ncnn-compat"
+          }
+        },
+        "required": [
+          "profile_id"
+        ]
+      },
+      "then": {
+        "properties": {
+          "profile_version": {
+            "const": "20261020"
+          },
+          "artifacts": {
+            "items": {
+              "required": [
+                "effective_options",
+                "target_facts",
+                "target_facts_hash"
+              ],
+              "properties": {
+                "entry_point": {
+                  "const": "main"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "profile_id": {
+            "const": "native-vulkan"
+          }
+        },
+        "required": [
+          "profile_id"
+        ]
+      },
+      "then": {
+        "properties": {
+          "profile_version": {
+            "const": "1"
+          }
+        }
+      }
+    }
+  ],
   "$defs": {
     "sha256": {
       "type": "string",
@@ -85,7 +140,9 @@
         "target_env",
         "effective_options_hash",
         "layout_abi",
-        "required_caps"
+        "required_caps",
+        "reflection_path",
+        "reflection_sha256"
       ],
       "properties": {
         "logical_shader_id": {
@@ -146,7 +203,7 @@
               "maxItems": 3,
               "items": {
                 "type": "integer",
-                "minimum": 0
+                "minimum": 1
               }
             }
           }

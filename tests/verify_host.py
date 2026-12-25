@@ -587,6 +587,232 @@ r_ver_miss = subprocess.run([sys.executable, "-B", str(root / "tools/verify_rele
 assert r_ver_miss.returncode != 0
 assert "missing-checksums" in json.loads((OUT / "rel-miss.json").read_text(encoding="utf-8"))["failures"]
 
+# 11. Round 2 blind-spot hardening regressions (P0/P1/P2):
+# 11a. verify() requires manifest_hash, reflection_path+reflection_sha256, ncnn-compat execution bindings,
+#      strict effective_options/target_env parity, and rejects rogue extra files & symlinks in pack.
+p_no_mhash = OUT / "r2-no-mhash"
+shutil.copytree(OUT / "pack", p_no_mhash)
+mm = json.loads((p_no_mhash / "manifest.json").read_text(encoding="utf-8"))
+mm.pop("manifest_hash")
+put(p_no_mhash / "manifest.json", mm)
+run("verify", "--pack", p_no_mhash, code=4)
+
+p_no_refl = OUT / "r2-no-refl"
+shutil.copytree(OUT / "pack", p_no_refl)
+mm = json.loads((p_no_refl / "manifest.json").read_text(encoding="utf-8"))
+mm["artifacts"][0].pop("reflection_path")
+mm["artifacts"][0].pop("reflection_sha256")
+mm.pop("manifest_hash")
+mm["manifest_hash"] = digest(canonical(mm).encode("utf-8"))
+put(p_no_refl / "manifest.json", mm)
+run("verify", "--pack", p_no_refl, code=4)
+
+p_ncnn_no_exec = OUT / "r2-ncnn-no-exec"
+shutil.copytree(OUT / "ncnn-pack", p_ncnn_no_exec)
+mm = json.loads((p_ncnn_no_exec / "manifest.json").read_text(encoding="utf-8"))
+for k in ("effective_options", "target_facts", "target_facts_hash"):
+    mm["artifacts"][0].pop(k)
+mm.pop("manifest_hash")
+mm["manifest_hash"] = digest(canonical(mm).encode("utf-8"))
+put(p_ncnn_no_exec / "manifest.json", mm)
+run("verify", "--pack", p_ncnn_no_exec, code=4)
+
+p_ncnn_bad_eo = OUT / "r2-ncnn-bad-eo"
+shutil.copytree(OUT / "ncnn-pack", p_ncnn_bad_eo)
+mm = json.loads((p_ncnn_bad_eo / "manifest.json").read_text(encoding="utf-8"))
+mm["artifacts"][0]["effective_options"] = {"unknown_option": 999}
+mm["artifacts"][0]["effective_options_hash"] = digest(canonical(mm["artifacts"][0]["effective_options"]).encode("utf-8"))
+mm.pop("manifest_hash")
+mm["manifest_hash"] = digest(canonical(mm).encode("utf-8"))
+put(p_ncnn_bad_eo / "manifest.json", mm)
+run("verify", "--pack", p_ncnn_bad_eo, code=4)
+
+p_ncnn_env_mis = OUT / "r2-ncnn-env-mismatch"
+shutil.copytree(OUT / "ncnn-pack", p_ncnn_env_mis)
+mm = json.loads((p_ncnn_env_mis / "manifest.json").read_text(encoding="utf-8"))
+mm["artifacts"][0]["target_facts"]["maintenance4_enabled"] = True
+mm["artifacts"][0]["target_facts_hash"] = digest(canonical(mm["artifacts"][0]["target_facts"]).encode("utf-8"))
+mm.pop("manifest_hash")
+mm["manifest_hash"] = digest(canonical(mm).encode("utf-8"))
+put(p_ncnn_env_mis / "manifest.json", mm)
+run("verify", "--pack", p_ncnn_env_mis, code=3)
+
+p_rogue = OUT / "r2-pack-rogue"
+shutil.copytree(OUT / "pack", p_rogue)
+(p_rogue / "blobs/rogue.spv").write_bytes(b"ROGUE")
+run("verify", "--pack", p_rogue, code=8)
+run("pack", "--index", case / "index.json", "--artifacts", OUT / "artifacts", "--out-dir", p_rogue, "--reuse", code=8)
+
+# 11b. ncnn-compat rejects non-main entry point in validate/lint-abi and duplicate OpName "parameter".
+run("validate", "--spirv", OUT / "artifacts/vk12/shader.spv", "--target-env", "vulkan1.2", "--profile", case / "ncnn-profile.json", code=7)
+run("lint-abi", "--spirv", OUT / "artifacts/vk12/shader.spv", "--target-env", "vulkan1.2", "--profile", case / "ncnn-profile.json", "--expect", case / "expect.json", code=7)
+dup_param_src = case / "r2-dup-param.comp"
+dup_param_src.write_text("#version 450\nlayout(local_size_x=1) in;\nlayout(binding=0) buffer B { float d[]; } parameter;\nlayout(push_constant) uniform parameter { int a; } p;\nvoid main(){ parameter.d[0]=float(p.a); }\n", encoding="utf-8")
+q_dup_param = copy.deepcopy(ncnn)
+q_dup_param["includes"] = []
+q_dup_param["source"] = {"path": dup_param_src.name, "sha256": digest(dup_param_src.read_bytes())}
+put(case / "r2-dup-param.json", q_dup_param)
+run("compile", "--request", case / "r2-dup-param.json", "--out-dir", OUT / "r2-dup-param", code=7)
+
+# 11c. logical_shader_id length <= 256 and no control chars/NUL; whitespace-only device_defines token; native optional field types.
+for bad_id_tag, bad_id in [("too-long", "x" * 257), ("nul", "a\x00b"), ("ctrl", "a\x01b")]:
+    q_bid = copy.deepcopy(request)
+    q_bid["logical_shader_id"] = bad_id
+    put(case / f"r2-id-{bad_id_tag}.json", q_bid)
+    run("compile", "--request", case / f"r2-id-{bad_id_tag}.json", "--out-dir", OUT / f"r2-id-{bad_id_tag}", code=4)
+
+q_ws_tok = copy.deepcopy(ncnn)
+q_ws_tok["target_facts"]["device_defines"] = [{"name": "vendorID", "token": "   "}]
+put(case / "r2-ws-tok.json", q_ws_tok)
+run("compile", "--request", case / "r2-ws-tok.json", "--out-dir", OUT / "r2-ws-tok", code=4)
+
+q_nat_bad_tf = copy.deepcopy(request)
+q_nat_bad_tf["target_facts"] = 12345
+put(case / "r2-nat-bad-tf.json", q_nat_bad_tf)
+run("compile", "--request", case / "r2-nat-bad-tf.json", "--out-dir", OUT / "r2-nat-bad-tf", code=4)
+
+# 11d. compile --reuse rejects tampered receipt, poisoned expected_abi, missing/tampered source.d, rendered.comp, render.json, and symlinks;
+#      render-ncnn --reuse rejected with code 2.
+run("render-ncnn", "--request", case / "ncnn.json", "--out-dir", OUT / "rendered", "--reuse", code=2)
+for rfield, rval, exp_rc in [
+    ("profile_id", "native-vulkan", 8),
+    ("profile_version", "999", 8),
+    ("numeric_profile", "tampered", 8),
+    ("effective_source_hash", "1" * 64, 8),
+    ("extra_key", "bad", 4),
+]:
+    d_rt = OUT / f"r2-reuse-rec-{rfield}"
+    shutil.copytree(OUT / "artifacts/ncnn", d_rt)
+    rec = json.loads((d_rt / "receipt.json").read_text(encoding="utf-8"))
+    rec[rfield] = rval
+    put(d_rt / "receipt.json", rec)
+    run("compile", "--request", case / "ncnn.json", "--out-dir", d_rt, "--reuse", code=exp_rc)
+
+d_reuse_ok = OUT / "r2-reuse-in-place"
+run("compile", "--request", case / "ncnn.json", "--out-dir", d_reuse_ok)
+assert run("compile", "--request", case / "ncnn.json", "--out-dir", d_reuse_ok, "--reuse")["reused_existing"]
+(d_reuse_ok / "source.d").write_text("tampered\n", encoding="utf-8")
+run("compile", "--request", case / "ncnn.json", "--out-dir", d_reuse_ok, "--reuse", code=8)
+
+# Poisoned expected_abi under --reuse (tampered spv+refl+artifact keeping receipt) rejected with code 7.
+q_exp = copy.deepcopy(request)
+q_exp["expected_abi"] = abi
+put(case / "r2-exp.json", q_exp)
+d_exp = OUT / "r2-reuse-exp"
+run("compile", "--request", case / "r2-exp.json", "--out-dir", d_exp)
+shutil.copy2(OUT / "set-one/shader.spv", d_exp / "shader.spv")
+shutil.copy2(OUT / "set-one/reflection.json", d_exp / "reflection.json")
+ea = json.loads((d_exp / "artifact.json").read_text(encoding="utf-8"))
+va = json.loads((OUT / "set-one/artifact.json").read_text(encoding="utf-8"))
+for k in ("spirv_sha256", "spirv_size", "reflection_sha256", "layout_abi", "required_caps"):
+    ea[k] = va[k]
+put(d_exp / "artifact.json", ea)
+run("compile", "--request", case / "r2-exp.json", "--out-dir", d_exp, "--reuse", code=7)
+
+# Forged native artifact (missing execution bindings) with ncnn-compat receipt rejected by pack().
+forged_dir = OUT / "r2-forged-arts/f0"
+shutil.copytree(OUT / "artifacts/native", forged_dir)
+frec = json.loads((forged_dir / "receipt.json").read_text(encoding="utf-8"))
+frec["profile_id"] = "ncnn-compat"
+frec["profile_version"] = "20261020"
+put(forged_dir / "receipt.json", frec)
+put(case / "r2-forged-idx.json", {"schema_version": 1, "profile_id": "ncnn-compat", "profile_version": "20261020", "artifacts": ["f0"]})
+run("pack", "--index", case / "r2-forged-idx.json", "--artifacts", OUT / "r2-forged-arts", "--out-dir", OUT / "r2-forged-pack", code=4)
+
+try:
+    sym_reuse = OUT / "r2-reuse-symlink"
+    os.symlink(OUT / "artifacts/ncnn", sym_reuse)
+    run("compile", "--request", case / "ncnn.json", "--out-dir", sym_reuse, "--reuse", code=9)
+    d_sym_spv = OUT / "r2-reuse-sym-spv"
+    run("compile", "--request", case / "ncnn.json", "--out-dir", d_sym_spv)
+    (d_sym_spv / "shader.spv").unlink()
+    os.symlink((OUT / "artifacts/ncnn/shader.spv").resolve(), d_sym_spv / "shader.spv")
+    run("compile", "--request", case / "ncnn.json", "--out-dir", d_sym_spv, "--reuse", code=4)
+except OSError:
+    pass
+
+# 11e. Order-independent pack (source_closure_hash & manifest_hash identical regardless of index artifact order).
+put(case / "r2-idx-ab.json", {"schema_version": 1, "profile_id": "native-vulkan", "profile_version": "1", "artifacts": ["native", "vk12"]})
+put(case / "r2-idx-ba.json", {"schema_version": 1, "profile_id": "native-vulkan", "profile_version": "1", "artifacts": ["vk12", "native"]})
+m_ab = run("pack", "--index", case / "r2-idx-ab.json", "--artifacts", OUT / "artifacts", "--out-dir", OUT / "r2-pack-ab")["result"]
+m_ba = run("pack", "--index", case / "r2-idx-ba.json", "--artifacts", OUT / "artifacts", "--out-dir", OUT / "r2-pack-ba")["result"]
+assert m_ab["source_closure_hash"] == m_ba["source_closure_hash"] and m_ab["manifest_hash"] == m_ba["manifest_hash"]
+
+# 11f. Vulkan 1.3 local_size_x_id resolution & spec-constant deduplication; conflicting duplicate SpecId & non-UTF8 SPIR-V rejected;
+#      non-UTF8 GLSL diagnostics emit strictly valid UTF-8 JSON.
+lsid_src = case / "r2-lsid.comp"
+lsid_src.write_text("#version 450\nlayout(local_size_x_id=0, local_size_y_id=1, local_size_z_id=2) in;\nlayout(set=0,binding=0) buffer B { float d[]; };\nvoid main(){ d[0]=1.0; }\n", encoding="utf-8")
+q_lsid = copy.deepcopy(request)
+q_lsid["includes"] = []
+q_lsid["target_env"] = "vulkan1.3"
+q_lsid["source"] = {"path": lsid_src.name, "sha256": digest(lsid_src.read_bytes())}
+put(case / "r2-lsid.json", q_lsid)
+lsid_art = run("compile", "--request", case / "r2-lsid.json", "--out-dir", OUT / "r2-lsid-art")["result"]
+assert lsid_art["layout_abi"]["local_size"] == [1, 1, 1]
+assert [s["id"] for s in lsid_art["layout_abi"]["specialization_constants"]] == [0, 1, 2]
+
+def _spv_inst(op, *ops):
+    return [((len(ops) + 1) << 16) | op, *ops]
+
+def _spv_str(b):
+    b = b + b"\x00"
+    while len(b) % 4:
+        b += b"\x00"
+    return list(struct.unpack("<" + "I" * (len(b) // 4), b))
+
+dup_spec_w = ([0x07230203, 0x00010000, 0, 8, 0] + _spv_inst(17, 1) + _spv_inst(14, 0, 1) +
+              _spv_inst(15, 5, 3, *_spv_str(b"main")) + _spv_inst(16, 3, 17, 1, 1, 1) +
+              _spv_inst(71, 5, 1, 0) + _spv_inst(71, 6, 1, 0) +
+              _spv_inst(19, 1) + _spv_inst(33, 2, 1) + _spv_inst(21, 4, 32, 1) +
+              _spv_inst(50, 4, 5, 1) + _spv_inst(50, 4, 6, 2) +
+              _spv_inst(54, 1, 3, 0, 2) + _spv_inst(248, 7) + _spv_inst(253) + _spv_inst(56))
+(OUT / "r2-dup-spec.spv").write_bytes(struct.pack("<" + "I" * len(dup_spec_w), *dup_spec_w))
+run("reflect", "--spirv", OUT / "r2-dup-spec.spv", "--target-env", "vulkan1.0", "--out", OUT / "r2-dup-spec.json", code=7)
+
+nonutf8_spv_w = ([0x07230203, 0x00010000, 0, 5, 0] + _spv_inst(17, 1) + _spv_inst(14, 0, 1) +
+                 _spv_inst(15, 5, 3, *_spv_str(b"main\xff")) + _spv_inst(16, 3, 17, 1, 1, 1) +
+                 _spv_inst(19, 1) + _spv_inst(33, 2, 1) +
+                 _spv_inst(54, 1, 3, 0, 2) + _spv_inst(248, 4) + _spv_inst(253) + _spv_inst(56))
+(OUT / "r2-nonutf8.spv").write_bytes(struct.pack("<" + "I" * len(nonutf8_spv_w), *nonutf8_spv_w))
+run("reflect", "--spirv", OUT / "r2-nonutf8.spv", "--target-env", "vulkan1.0", "--out", OUT / "r2-nonutf8.json", code=7)
+
+bad_glsl_u = case / "r2-nonutf8.comp"
+bad_glsl_u.write_bytes(b"#version 450\nvoid main() { \xff; }\n")
+q_bgu = copy.deepcopy(request)
+q_bgu["includes"] = []
+q_bgu["source"] = {"path": bad_glsl_u.name, "sha256": digest(bad_glsl_u.read_bytes())}
+put(case / "r2-nonutf8.json", q_bgu)
+bgu_rep = run("compile", "--request", case / "r2-nonutf8.json", "--out-dir", OUT / "r2-nonutf8-out", "--report", OUT / "r2-nonutf8-rep.json", code=5)
+assert bgu_rep["exit_code"] == 5 and "\ufffd" in bgu_rep["cause_code"]
+assert json.loads((OUT / "r2-nonutf8-rep.json").read_bytes().decode("utf-8"))["exit_code"] == 5
+
+# 11g. reproduce validates baseline reflection/receipt before publishing work-dir; coverage validates fallback enum; reflect --out is immutable; package_candidate rejects symlinks.
+repro_bad_base = OUT / "r2-repro-bad-base"
+shutil.copytree(OUT / "artifacts/native", repro_bad_base)
+(repro_bad_base / "reflection.json").write_text("tampered\n", encoding="utf-8")
+run("reproduce", "--request", case / "request.json", "--baseline", repro_bad_base, "--work-dir", OUT / "r2-repro-work-1", code=11)
+(repro_bad_base / "receipt.json").unlink()
+run("reproduce", "--request", case / "request.json", "--baseline", repro_bad_base, "--work-dir", OUT / "r2-repro-work-2", code=9)
+assert not (OUT / "r2-repro-work-2").exists()
+
+put(case / "r2-cov-bad-fb.json", {"variants": [{"variant_key": a["variant_key"], "declared_conditions": ["synthetic-only"], "fallback": "bogus"}]})
+run("coverage", "--catalog", case / "r2-cov-bad-fb.json", "--requests", case / "trace.json", "--pack", OUT / "pack", code=4)
+put(case / "r2-cov-ok-fb.json", {"variants": [{"variant_key": a["variant_key"], "declared_conditions": ["synthetic-only"], "fallback": "runtime-compiler"}]})
+run("coverage", "--catalog", case / "r2-cov-ok-fb.json", "--requests", case / "trace.json", "--pack", OUT / "pack", "--strict")
+
+run("reflect", "--spirv", OUT / "artifacts/native/shader.spv", "--out", OUT / "standalone-reflection.json", code=9)
+
+try:
+    sym_pkg_prefix = OUT / "r2-sym-pkg-prefix"
+    shutil.copytree(rel_prefix, sym_pkg_prefix)
+    os.symlink(outside_file, sym_pkg_prefix / "share/MeguvizShaderTools/leak.txt")
+    r_sym_pkg = subprocess.run([sys.executable, "-B", str(root / "tools/package_candidate.py"),
+                                "--prefix", str(sym_pkg_prefix), "--out", str(OUT / "r2-sym-cand.zip")],
+                               capture_output=True, text=True, encoding="utf-8")
+    assert r_sym_pkg.returncode != 0 and not (OUT / "r2-sym-cand.zip").exists()
+except OSError:
+    pass
+
 summary = {"status": "PASS", "tool_sha256": digest(EXE.read_bytes()), "command_count": len(RECORDS),
            "toolchain_lock_hash": LOCKHASH, "pack": str(OUT / "pack"),
            "pack_manifest_sha256": digest((OUT / "pack/manifest.json").read_bytes()),
