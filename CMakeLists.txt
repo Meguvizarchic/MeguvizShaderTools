@@ -85,11 +85,17 @@ if(MSVC)
 endif()
 set_target_properties(mgst PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 include(GNUInstallDirs)
+include(CMakePackageConfigHelpers)
+write_basic_package_version_file(
+  "${CMAKE_CURRENT_BINARY_DIR}/MeguvizShaderToolsConfigVersion.cmake"
+  VERSION ${PROJECT_VERSION}
+  COMPATIBILITY SameMajorVersion
+)
 install(TARGETS mgst EXPORT MeguvizShaderToolsTargets RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(EXPORT MeguvizShaderToolsTargets NAMESPACE MeguvizShaderTools:: DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/MeguvizShaderTools)
-install(FILES cmake/MeguvizShaderToolsConfig.cmake DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/MeguvizShaderTools)
+install(FILES cmake/MeguvizShaderToolsConfig.cmake "${CMAKE_CURRENT_BINARY_DIR}/MeguvizShaderToolsConfigVersion.cmake" DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/MeguvizShaderTools)
 install(DIRECTORY schemas/ DESTINATION share/MeguvizShaderTools/schemas)
-install(FILES deps.lock.json LICENSE THIRD_PARTY_NOTICES.md DESTINATION share/MeguvizShaderTools)
+install(FILES deps.lock.json LICENSE LICENSE-APACHENC THIRD_PARTY_NOTICES.md DESTINATION share/MeguvizShaderTools)
 install(FILES README.md DESTINATION share/MeguvizShaderTools)
 install(DIRECTORY docs/adr/ DESTINATION share/MeguvizShaderTools/adr)
 install(FILES "${MGST_DEPS_ROOT}/glslang/LICENSE.txt" DESTINATION share/MeguvizShaderTools/licenses RENAME glslang.txt)

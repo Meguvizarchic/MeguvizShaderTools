@@ -51,7 +51,10 @@ sbom={'spdxVersion':'SPDX-2.3','dataLicense':'CC0-1.0','SPDXID':'SPDXRef-DOCUMEN
 for name,pin in version['dependencies']['libraries'].items():
  sbom['packages'].append({'name':name,'SPDXID':'SPDXRef-'+name.replace('_','-'),'versionInfo':pin,'downloadLocation':{'glslang':'https://github.com/nihui/glslang','ncnn':'https://github.com/Tencent/ncnn','spirv_tools':'https://github.com/KhronosGroup/SPIRV-Tools','spirv_headers':'https://github.com/KhronosGroup/SPIRV-Headers','spirv_reflect':'https://github.com/KhronosGroup/SPIRV-Reflect'}[name],'filesAnalyzed':False})
 (share/'sbom.spdx.json').write_text(json.dumps(sbom,sort_keys=True,indent=2)+'\n',encoding='utf-8',newline='\n')
-checks={x.relative_to(prefix).as_posix():hashlib.sha256(x.read_bytes()).hexdigest() for x in sorted(prefix.rglob('*')) if x.is_file() and x.relative_to(prefix).as_posix()!='checksums.json'}
+for entry in sorted(prefix.rglob('*')):
+ if entry.is_symlink():
+  raise SystemExit(f'forbidden symlink inside --prefix: {entry.relative_to(prefix).as_posix()}')
+checks={x.relative_to(prefix).as_posix():hashlib.sha256(x.read_bytes()).hexdigest() for x in sorted(prefix.rglob('*')) if x.is_file() and not x.is_symlink() and x.relative_to(prefix).as_posix()!='checksums.json'}
 (prefix/'checksums.json').write_text(json.dumps(checks,sort_keys=True,indent=2)+'\n',encoding='utf-8',newline='\n')
 out_path.parent.mkdir(parents=True,exist_ok=True)
 if args.out.is_symlink() or out_path.exists():raise SystemExit('immutable archive exists')
@@ -59,6 +62,8 @@ tmp_out=out_path.with_name(f'{out_path.name}.tmp-{os.getpid()}')
 try:
  with zipfile.ZipFile(tmp_out,'x',zipfile.ZIP_DEFLATED,compresslevel=9) as z:
   for file in sorted(prefix.rglob('*')):
+   if file.is_symlink():
+    raise SystemExit(f'forbidden symlink inside --prefix: {file.relative_to(prefix).as_posix()}')
    if file.is_file():
     mode = 0o755 if file == exe or (not is_win and (file.stat().st_mode & 0o111)) else 0o644
     info=zipfile.ZipInfo(file.relative_to(prefix).as_posix(),date_time=(1980,1,2,0,0,0));info.compress_type=zipfile.ZIP_DEFLATED;info.external_attr=(stat.S_IFREG|mode)<<16
