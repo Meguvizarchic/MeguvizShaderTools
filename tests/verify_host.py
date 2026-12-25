@@ -10,6 +10,7 @@ import copy
 import concurrent.futures
 import hashlib
 import json
+import os
 import pathlib
 import shutil
 import struct
@@ -385,6 +386,206 @@ for bad_passes, tag in [(["strip-debug"], "bad-opt-strip"), (["safe-perf", "safe
     q_bad["optimization_passes"] = bad_passes
     put(case / f"{tag}.json", q_bad)
     run("compile", "--request", case / f"{tag}.json", "--out-dir", OUT / tag, code=3)
+
+# Edge-case hardening regressions (P0/P1/P2):
+# 1. renderer() O(1)-stack #version lexer: large leading trivia & #version inside comments.
+for tag, src_text, exp_code in [
+    ("lead-ws-16k", " " * 16384 + shader, 0),
+    ("lead-blk-64k", "/*" + "a" * 65536 + "*/\n" + shader, 0),
+    ("lead-line-ver", "// Requires #version 450\n" + shader, 0),
+    ("lead-blk-ver", "/* Uses #version 450 */\n" + shader, 0),
+    ("lead-space-hash-ver", shader.replace("#version 450", "#   version 450", 1), 0),
+    ("lead-unclosed-blk", "/* #version 450\n" + shader, 4),
+    ("lead-ver-ident", "#versionfoo\n" + shader, 4),
+]:
+    p_src = case / f"edge-{tag}.comp"
+    p_src.write_text(src_text, encoding="utf-8")
+    q_edge = copy.deepcopy(ncnn)
+    q_edge["source"] = {"path": p_src.name, "sha256": digest(p_src.read_bytes())}
+    put(case / f"edge-{tag}.json", q_edge)
+    run("compile", "--request", case / f"edge-{tag}.json", "--out-dir", OUT / f"edge-{tag}", code=exp_code)
+
+# 2. verify() logical_shader_id / reflection_path / abi_version strictness & inspect --format text safety.
+for tag, mutate in [
+    ("id-int", lambda mm: mm["artifacts"][0].__setitem__("logical_shader_id", 123)),
+    ("id-empty", lambda mm: mm["artifacts"][0].__setitem__("logical_shader_id", "")),
+    ("id-missing", lambda mm: mm["artifacts"][0].pop("logical_shader_id")),
+    ("refl-partial", lambda mm: mm["artifacts"][0].pop("reflection_path")),
+    ("abi-extra", lambda mm: mm["abi_version"].__setitem__("extra", 1)),
+]:
+    p_bad = OUT / f"edge-manifest-{tag}"
+    shutil.copytree(OUT / "pack", p_bad)
+    mm = json.loads((p_bad / "manifest.json").read_text(encoding="utf-8"))
+    mutate(mm)
+    mm.pop("manifest_hash", None)
+    mm["manifest_hash"] = digest(canonical(mm).encode("utf-8"))
+    put(p_bad / "manifest.json", mm)
+    run("verify", "--pack", p_bad, code=4)
+    run("inspect", "--pack", p_bad, "--format", "text", code=4)
+
+# 3. write() flush/close error detection (/dev/full) and read() unreadable 0-byte file detection.
+if os.name == "posix" and pathlib.Path("/dev/full").exists():
+    full_rep = run("--version-json", "--report", "/dev/full", code=9)
+    assert full_rep["status"] == "FAIL" and full_rep["exit_code"] == 9
+if os.name == "posix" and hasattr(os, "geteuid") and os.geteuid() != 0:
+    empty_unreadable = OUT / "empty-000.bin"
+    empty_unreadable.write_bytes(b"")
+    os.chmod(empty_unreadable, 0)
+    try:
+        run("hash", "--file", empty_unreadable, code=9)
+    finally:
+        os.chmod(empty_unreadable, 0o644)
+
+# 4. Trailing slashes on compile / pack / compile-batch, broken-symlink TempDir, and within() symlink confinement.
+run("compile", "--request", case / "request.json", "--out-dir", str(OUT / "trailing-compile") + "/")
+run("pack", "--index", case / "index.json", "--artifacts", OUT / "artifacts", "--out-dir", str(OUT / "trailing-pack") + "/")
+put(case / "trailing-batch.json", {"schema_version": 1, "items": [{"request": "request.json", "out_dir": "item0/"}]})
+run("compile-batch", "--batch", case / "trailing-batch.json", "--out-dir", str(OUT / "trailing-batch") + "/", "--jobs", "2")
+try:
+    broken_out = OUT / "broken-out-symlink"
+    os.symlink(OUT / "nonexistent-target-xyz", broken_out)
+    broken_res = run("compile", "--request", case / "request.json", "--out-dir", broken_out, code=9)
+    assert broken_res["cause_code"] == "immutable_output_exists"
+    self_batch_dir = OUT / "self-symlink-batch"
+    self_batch_dir.mkdir()
+    os.symlink(".", self_batch_dir / "self_link")
+    put(case / "self-link-batch.json", {"schema_version": 1, "items": [{"request": str(case / "request.json"), "out_dir": "self_link"}]})
+    self_res = run("compile-batch", "--batch", case / "self-link-batch.json", "--out-dir", self_batch_dir, code=4)
+    assert self_res["cause_code"] == "path_escape"
+    sib_a = OUT / "sib_foo"
+    sib_b = OUT / "sib_foobar"
+    sib_a.mkdir()
+    sib_b.mkdir()
+    (sib_b / "secret.comp").write_text("#version 450\nlayout(local_size_x=1) in;\nvoid main(){}\n", encoding="utf-8")
+    os.symlink(sib_b / "secret.comp", sib_a / "escape.comp")
+    q_sib = copy.deepcopy(request)
+    q_sib["includes"] = []
+    q_sib["source"] = {"path": "escape.comp", "sha256": digest((sib_b / "secret.comp").read_bytes())}
+    put(sib_a / "req.json", q_sib)
+    sib_res = run("compile", "--request", sib_a / "req.json", "--out-dir", OUT / "sib-out", code=4)
+    assert sib_res["cause_code"] == "path_escape"
+    esc_pack = OUT / "manifest-symlink-escape-pack"
+    shutil.copytree(OUT / "pack", esc_pack)
+    (esc_pack / "manifest.json").unlink()
+    os.symlink((OUT / "pack/manifest.json").resolve(), esc_pack / "manifest.json")
+    esc_manifest_res = run("verify", "--pack", esc_pack, code=4)
+    assert esc_manifest_res["cause_code"] == "path_escape"
+except OSError:
+    pass
+
+# 5. coverage --strict --report preserves full breakdown in result on exit 10.
+cov_fail_file = OUT / "cov-fail-report.json"
+cov_fail_stdout = run("coverage", "--catalog", case / "catalog.json", "--requests", case / "no-conditions.json",
+                      "--pack", OUT / "pack", "--strict", "--report", cov_fail_file, code=10)
+cov_fail_disk = json.loads(cov_fail_file.read_text(encoding="utf-8"))
+assert cov_fail_stdout["result"] and cov_fail_stdout["result"]["declared_conditions_untested"]
+assert cov_fail_disk["exit_code"] == 10 and cov_fail_disk["result"] == cov_fail_stdout["result"]
+
+# 6. source.d target escaping for spaces, '#', and '$'.
+dep_dir = OUT / "dep space #hash $d"
+run("compile", "--request", case / "request.json", "--out-dir", dep_dir)
+dep_text = (dep_dir / "source.d").read_text(encoding="utf-8")
+dep_target = dep_text.split(": ", 1)[0]
+assert "dep\\ space\\ \\#hash\\ $$d/shader.spv" in dep_target, dep_text
+
+# 7. Reserved vulkan_activation.comp include rejected on ncnn-compat.
+(case / "user_act.comp").write_text("#error SHOULD_NOT_BE_OVERRIDDEN\n", encoding="utf-8")
+q_res_act = copy.deepcopy(ncnn)
+q_res_act["includes"] = list(q_res_act["includes"]) + [
+    {"name": "vulkan_activation.comp", "path": "user_act.comp", "sha256": digest((case / "user_act.comp").read_bytes())}
+]
+put(case / "reserved-act.json", q_res_act)
+assert run("compile", "--request", case / "reserved-act.json", "--out-dir", OUT / "reserved-act", code=4)["cause_code"] == "reserved_include_name"
+
+# 8. Strict request typing: eager target_facts/effective_options booleans, native effective_options object, non-empty include name.
+q_sc_tf = copy.deepcopy(ncnn)
+q_sc_tf["target_facts"]["support_fp16_storage"] = "not-a-bool"
+put(case / "sc-tf.json", q_sc_tf)
+run("compile", "--request", case / "sc-tf.json", "--out-dir", OUT / "sc-tf", code=4)
+
+q_sc_eo = copy.deepcopy(ncnn)
+q_sc_eo["effective_options"] = {"use_bf16_storage": True, "use_fp16_packed": "not-a-bool"}
+put(case / "sc-eo.json", q_sc_eo)
+run("compile", "--request", case / "sc-eo.json", "--out-dir", OUT / "sc-eo", code=4)
+
+q_nat_eo = copy.deepcopy(request)
+q_nat_eo["effective_options"] = 123
+put(case / "nat-eo.json", q_nat_eo)
+run("compile", "--request", case / "nat-eo.json", "--out-dir", OUT / "nat-eo", code=4)
+
+for inc_tag, bad_inc in [
+    ("inc-missing-name", [{"path": "a.glsl", "sha256": digest((case / "a.glsl").read_bytes())}]),
+    ("inc-empty-name", [{"name": "", "path": "a.glsl", "sha256": digest((case / "a.glsl").read_bytes())}]),
+]:
+    q_inc = copy.deepcopy(request)
+    q_inc["includes"] = bad_inc
+    put(case / f"{inc_tag}.json", q_inc)
+    run("compile", "--request", case / f"{inc_tag}.json", "--out-dir", OUT / inc_tag, code=4)
+
+# 9. Empty --jobs "", duplicate OpCapability deduplication, lint-abi strict profile keys, diff-abi object requirement.
+run("doctor", "--lock", root / "deps.lock.json", "--jobs", "", code=2)
+
+spv_words = list(struct.unpack("<" + "I" * ((OUT / "artifacts/native/shader.spv").stat().st_size // 4),
+                               (OUT / "artifacts/native/shader.spv").read_bytes()))
+dup_cap_words = spv_words[:5] + [(2 << 16) | 17, 1] + spv_words[5:]
+(OUT / "dup-cap.spv").write_bytes(struct.pack("<" + "I" * len(dup_cap_words), *dup_cap_words))
+dup_cap_refl = run("reflect", "--spirv", OUT / "dup-cap.spv", "--out", OUT / "dup-cap-refl.json")["result"]
+assert len(dup_cap_refl["required_caps"]) == len(set(dup_cap_refl["required_caps"]))
+
+put(case / "extra-profile.json", {"profile_id": "native-vulkan", "unexpected": 1})
+run("lint-abi", "--spirv", OUT / "artifacts/native/shader.spv", "--profile", case / "extra-profile.json", "--expect", case / "expect.json", code=4)
+(case / "null.json").write_text("null\n", encoding="utf-8")
+(case / "null-abi.json").write_text('{"layout_abi":null}\n', encoding="utf-8")
+run("diff-abi", "--before", case / "null.json", "--after", case / "null-abi.json", code=4)
+
+# 10. Release packaging & verification hardening (package_candidate.py & verify_release.py).
+rel_prefix = OUT / "rel-prefix"
+(rel_prefix / "bin").mkdir(parents=True)
+(rel_prefix / "share/MeguvizShaderTools").mkdir(parents=True)
+shutil.copy2(EXE, rel_prefix / "bin" / EXE.name)
+shutil.copy2(root / "deps.lock.json", rel_prefix / "share/MeguvizShaderTools/deps.lock.json")
+(rel_prefix / "share/MeguvizShaderTools/checksums.json").write_text("{}\n", encoding="utf-8")
+r_self_zip = subprocess.run([sys.executable, "-B", str(root / "tools/package_candidate.py"),
+                             "--prefix", str(rel_prefix), "--out", str(rel_prefix / "self.zip")],
+                            capture_output=True, text=True, encoding="utf-8")
+assert r_self_zip.returncode != 0
+try:
+    broken_zip_target = OUT / "broken-zip-target.zip"
+    broken_zip_link = OUT / "broken-zip-link.zip"
+    os.symlink(broken_zip_target, broken_zip_link)
+    r_broken_zip = subprocess.run([sys.executable, "-B", str(root / "tools/package_candidate.py"),
+                                   "--prefix", str(rel_prefix), "--out", str(broken_zip_link)],
+                                  capture_output=True, text=True, encoding="utf-8")
+    assert r_broken_zip.returncode != 0 and not broken_zip_target.exists()
+except OSError:
+    pass
+r_pkg = subprocess.run([sys.executable, "-B", str(root / "tools/package_candidate.py"),
+                        "--prefix", str(rel_prefix), "--out", str(OUT / "candidate.zip")],
+                       capture_output=True, text=True, encoding="utf-8")
+assert r_pkg.returncode == 0, r_pkg.stderr
+assert b"\r\n" not in (rel_prefix / "checksums.json").read_bytes()
+r_ver_ok = subprocess.run([sys.executable, "-B", str(root / "tools/verify_release.py"),
+                           "--prefix", str(rel_prefix), "--report", str(OUT / "rel-ok.json")],
+                          capture_output=True, text=True, encoding="utf-8")
+assert r_ver_ok.returncode == 0, r_ver_ok.stdout + r_ver_ok.stderr
+outside_file = OUT / "outside-secret.txt"
+outside_file.write_text("secret\n", encoding="utf-8")
+tampered_checks = json.loads((rel_prefix / "checksums.json").read_text(encoding="utf-8"))
+tampered_checks["../outside-secret.txt"] = digest(outside_file.read_bytes())
+tampered_checks[outside_file.resolve().as_posix()] = digest(outside_file.read_bytes())
+(rel_prefix / "checksums.json").write_text(json.dumps(tampered_checks, sort_keys=True, indent=2) + "\n", encoding="utf-8")
+r_ver_esc = subprocess.run([sys.executable, "-B", str(root / "tools/verify_release.py"),
+                            "--prefix", str(rel_prefix), "--report", str(OUT / "rel-esc.json")],
+                           capture_output=True, text=True, encoding="utf-8")
+assert r_ver_esc.returncode != 0
+esc_rep = json.loads((OUT / "rel-esc.json").read_text(encoding="utf-8"))
+assert any(f.startswith("path-escape:") for f in esc_rep["failures"]), esc_rep
+(rel_prefix / "checksums.json").unlink()
+r_ver_miss = subprocess.run([sys.executable, "-B", str(root / "tools/verify_release.py"),
+                             "--prefix", str(rel_prefix), "--report", str(OUT / "rel-miss.json")],
+                            capture_output=True, text=True, encoding="utf-8")
+assert r_ver_miss.returncode != 0
+assert "missing-checksums" in json.loads((OUT / "rel-miss.json").read_text(encoding="utf-8"))["failures"]
 
 summary = {"status": "PASS", "tool_sha256": digest(EXE.read_bytes()), "command_count": len(RECORDS),
            "toolchain_lock_hash": LOCKHASH, "pack": str(OUT / "pack"),

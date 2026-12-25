@@ -27,8 +27,9 @@ def host_id():
     return f"{sys_name}-{arch}"
 
 root=pathlib.Path(__file__).resolve().parents[1]
-is_win=platform.system().lower()=='windows'
-default_build=root/('build/host-windows-release' if is_win else 'build/host-linux-release')
+sys_name=platform.system().lower()
+is_win=sys_name=='windows'
+default_build=root/('build/host-windows-release' if is_win else 'build/host-macos-release' if sys_name=='darwin' else 'build/host-linux-release')
 p=argparse.ArgumentParser()
 p.add_argument('--cmake',default=shutil.which('cmake') or 'cmake')
 p.add_argument('--ninja',default=shutil.which('ninja') or 'ninja')
