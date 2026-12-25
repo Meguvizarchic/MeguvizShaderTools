@@ -32,12 +32,12 @@ cmake --install build/host-windows-release --prefix ./sdk
 
 | 接入方式 | 入口 / Target | 适用场景 | 边界与前提 |
 | --- | --- | --- | --- |
-| CMake 构建期自动编译打包 | `find_package(MeguvizShaderTools CONFIG REQUIRED)` + `mgst_compile_shaderpack(...)` | C/C++ 工程在构建期自动产出并复用 Shaderpack | 通过 `CMAKE_PREFIX_PATH` 引入宿主机安装前缀；交叉编译工程需指向宿主机 `mgst` 包 |
-| 独立命令行流水线 | `<prefix>/bin/mgst` CLI | CI 离线生成 pack、独立检查或校验存量 `.spv` | 须先执行 `mgst --version-json` 提取当前工具链的 `toolchain_lock_hash` |
+| CMake 构建期自动编译打包 | `find_package(MeguvizShaderTools CONFIG REQUIRED)` + `mgst_compile_shaderpack(...)` / `mgst_compile_shaderpack_batch(...)` | C/C++ 工程在构建期自动产出并复用单变体或并行多变体 Shaderpack | 通过 `CMAKE_PREFIX_PATH` 引入宿主机安装前缀；交叉编译工程需指向宿主机 `mgst` 包 |
+| 独立命令行流水线 | `<prefix>/bin/mgst` CLI | CI 离线生成 pack（支持 `compile-batch --jobs 1..64`）、独立检查或校验存量 `.spv` | 须先执行 `mgst --version-json` 提取当前工具链的 `toolchain_lock_hash` |
 
 **Profile 选型**：
-- `native-vulkan`（`profile_version: "1"`）：面向通用 Vulkan 管线，允许自定义 descriptor set/binding 与特化常量布局。
-- `ncnn-compat`（`profile_version: "20261020"`）：面向 `ncnn` Vulkan 算子，须提供 `ncnn_revision` 与 `target_facts`，且强制约束 `set == 0`、连续 `binding`、命名为 `parameter` 的 push constant 块及保留调试名称。
+- `native-vulkan`（`profile_version: "1"`）：面向通用 Vulkan 管线，支持 `vulkan1.0`–`vulkan1.3`（含 `vulkan1.2` / SPIR-V 1.5）、自定义合法 `entry_point`、多 descriptor set/binding 与特化常量布局。
+- `ncnn-compat`（`profile_version: "20261020"`）：面向 `ncnn` Vulkan 算子，固定 `entry_point: "main"`，须提供 `ncnn_revision` 与 `target_facts`，且强制约束 `set == 0`、连续 `binding`、命名为 `parameter` 的 push constant 块及保留调试名称。
 
 **兄弟库边界**：
 - **运行时加载与执行**：`MeguvizShaderTools` 只负责离线生成并校验 pack；在应用内打开并读取 `MgcShaderpack` 请转交 `MeguvizCompute`（`<meguviz/shaderpack.h>` 与 `ncnn_shaderpack_pipeline`）。
@@ -73,7 +73,7 @@ add_custom_target(shaderpack ALL DEPENDS "${identity_pack}/manifest.json")
 
 ```sh
 mgst --version-json                                                    # 提取 result.toolchain_lock_hash
-mgst compile --request request.json --out-dir build/artifacts/kernel   # 生成 shader.spv 与 reflection.json
+mgst compile --request request.json --out-dir build/artifacts/kernel   # 单变体；多变体可用 compile-batch --batch batch.json --out-dir build/artifacts --jobs 4 --reuse
 mgst pack --index index.json --artifacts build/artifacts --out-dir build/pack
 mgst verify --pack build/pack
 ```
@@ -83,8 +83,8 @@ mgst verify --pack build/pack
 1. **严格 JSON 与数值限制**：请求与配置 JSON 禁止浮点数（浮点特化常量须编码为类型位串）、禁止重复键、禁止 `[-9007199254740991, 9007199254740991]` 之外的不安全整数、禁止前导零与非法 UTF-8/孤立代理项。
 2. **路径封闭与完整 Include 闭包**：`source.path` 与 `includes[].path` 必须使用相对 `/` 路径（禁止 `..`、`.`、盘符或反斜杠），解析符号链接后仍须位于 `request.json` 所在目录内；着色器用到的所有 `#include` 文件都必须完整列在 `includes` 中并附带准确 SHA-256。
 3. **绑定 `toolchain_lock_hash`**：必须填入从目标 `mgst --version-json` 读出的 `result.toolchain_lock_hash`，该哈希同时绑定了 `deps.lock.json` 与宿主机编译器构建指纹，不可手填或复用其他机器的值。
-4. **不可变输出与 `--reuse`**：`compile`、`render-ncnn`、`pack` 与 `reproduce` 要求目标目录不存在或为空目录（通过临时目录原子重命名发布）；CMake 的 `mgst_compile_shaderpack` 会按输入与工具哈希隔离生成 `.generations/<hash>/` 并自动传入 `--reuse` 做一致性复验。
-5. **保留调试命名（`ncnn-compat` 关键约束）**：`ncnn-compat` 依赖 SPIR-V 中的 `OpName`（如 `"parameter"`）与 `OpMemberName` 反射 push constant，外部优化或剥离调试名会导致 `lint-abi` 与 `verify` 失败（退出码 `7`）。
+4. **不可变输出与 `--reuse`**：`compile`、`compile-batch`、`render-ncnn`、`pack` 与 `reproduce` 要求目标目录不存在或为空目录（通过临时目录原子重命名发布，失败自动清理）；CMake 的 `mgst_compile_shaderpack` / `mgst_compile_shaderpack_batch` 会按输入与工具哈希隔离生成 `.generations/<hash>/` 并自动传入 `--reuse` 做一致性复验。
+5. **保留调试命名与 `safe-perf` 守卫**：`ncnn-compat` 依赖 SPIR-V 中的 `OpName`（如 `"parameter"`）与 `OpMemberName` 反射 push constant。可选 `optimization_passes: ["safe-perf"]` 会启用 `SPIRV-Tools-opt` 性能优化并保留绑定/特化常量/接口；若优化导致反射 `layout_abi` 发生任何变化（如 `vulkan1.0/1.1` 下未使用的 push constant 块被消除），`mgst` 将以退出码 `7`（`optimizer_changed_abi`）拒绝发布。
 
 > **按需深入阅读**：全量 CLI 子命令、退出码、`compile-request` 字段与 `native-vulkan` / `ncnn-compat` 规则差异见 [API 与模块速查](references/api-and-modules.md)；请求构造范式、多变体覆盖检查及高频报错排查见 [迁移对照与排障](references/migration-patterns.md)。
 

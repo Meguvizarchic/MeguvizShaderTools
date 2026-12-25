@@ -85,9 +85,9 @@ add_custom_target(shaderpack ALL DEPENDS "${kernel_pack}/manifest.json")
 }
 ```
 
-### 范式 C：多变体打包与覆盖检查
+### 范式 C：多变体并行打包与覆盖检查
 
-1. 分别调用 `mgst compile --request <req_i.json> --out-dir <artifacts_dir>/<name_i>` 编译每个变体。
+1. 推荐使用批量并行编译（或分别调用 `mgst compile`）：编写 `batch.json`（`{"schema_version": 1, "items": [{"request": "warp_fp32.json", "out_dir": "warp_fp32"}, ...]}`），运行 `mgst compile-batch --batch batch.json --out-dir <artifacts_dir> --jobs 4 --reuse`（CMake 消费方也可直接调用 `mgst_compile_shaderpack_batch`）。
 2. 编写 `index.json`（同一 pack 内 `profile_id` 与 `profile_version` 须一致）：
    ```json
    {"schema_version": 1, "profile_id": "ncnn-compat", "profile_version": "20261020", "artifacts": ["warp_fp32", "warp_fp16"]}
@@ -106,9 +106,11 @@ add_custom_target(shaderpack ALL DEPENDS "${kernel_pack}/manifest.json")
 | `source_hash_mismatch` / `include_hash_mismatch` | `8` | 文件换行符或字节被修改后未更新请求 SHA-256；注意确认 `.comp`/`.glsl` 字节与 `sha256` 完全一致 |
 | `version_first_directive` | `5` / `4` | `ncnn-compat` 渲染要求 `#version` 为源码第一条指令（前面仅允许空白与注释） |
 | `ncnn_effective_target_mismatch` | `3` | `target_env` 与 `target_facts.maintenance4_enabled` 或 `use_subgroup_ops`/`use_cooperative_matrix` 推导结果不一致；按范式 B 规则对齐 |
+| `optimizer_recipe_not_qualified` | `3` | `optimization_passes` 仅接受 `[]` 或 `["safe-perf"]`；移除未认证的 pass 名称或非字符串项 |
+| `optimizer_changed_abi` | `7` | 启用 `["safe-perf"]` 后 SPIR-V 优化改变了反射 `layout_abi`（常见于 `vulkan1.0/1.1` 中存在完全未被引用的 `push_constant` 块被死代码消除）；删除未使用的接口块或改用 `optimization_passes: []` |
 | `ncnn_descriptor_set_or_binding` / `ncnn_parameter_names_required` / `ncnn_spec_id_width_reserved` | `7` | 着色器使用了非 `0` set、跳号 binding、`type_name != "parameter"` 的 push constant（或被优化器剥离了 `OpName`/`OpMemberName`）、或 `constant_id >= 233` / 跳号 |
 | `immutable_output_exists` | `9` | 目标 `--out-dir` 已存在且非空；改用新目录、先清理目录或配合一致输入加上 `--reuse` |
-| `reuse_identity` / `reuse_bytes` | `8` | 传入 `--reuse` 时现有目录内容对应的是另一份请求或已被修改；切换新输出目录重新编译 |
+| `reuse_identity` / `reuse_bytes` | `8` | 传入 `--reuse` 时现有目录内容对应的是另一份请求（含 `optimization_passes` 差异）或已被修改；切换新输出目录重新编译 |
 
 ## 3. 安全回退方案
 
