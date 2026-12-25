@@ -1,0 +1,3 @@
+{
+  "install": "set -euo pipefail\nsed -i '/case \\$- in/,/esac/d' ~/.bashrc 2>/dev/null || true\nSDK=\"${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/opt/android-sdk}}\"\nif [ -x \"$SDK/cmake/4.1.2/bin/cmake\" ]; then\n  export PATH=\"$SDK/cmake/4.1.2/bin:$PATH\"\nfi\npython3 tools/bootstrap.py --root ../dependencies\ncmake --preset host-linux-release\ncmake --build --preset host-linux-release --target mgst --parallel \"$(nproc)\"\ncmake --install build/host-linux-release --prefix build/install/host-linux-release\nMGST_BIN=\"$(pwd)/build/install/host-linux-release/bin\"\ngrep -qxF \"export PATH=\\\"$MGST_BIN:\\$PATH\\\"\" ~/.bashrc || echo \"export PATH=\\\"$MGST_BIN:\\$PATH\\\"\" >> ~/.bashrc\n"
+}
