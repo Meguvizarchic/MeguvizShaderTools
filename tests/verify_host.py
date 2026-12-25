@@ -347,6 +347,45 @@ put(case / "broken-req.json", broken_req)
 run("compile", "--request", case / "broken-req.json", "--out-dir", OUT / "broken-out/item", code=5)
 assert not any(p.name.startswith("item.tmp-") for p in (OUT / "broken-out").iterdir()) if (OUT / "broken-out").exists() else True
 
+# Phase 4: opt-in SPIRV-Tools-opt safe-perf recipe preserving interface & OpName/OpMemberName.
+opt_native = copy.deepcopy(request)
+opt_native["optimization_passes"] = ["safe-perf"]
+put(case / "opt-native.json", opt_native)
+opt_native_art = run("compile", "--request", case / "opt-native.json", "--out-dir", OUT / "artifacts/opt-native")["result"]
+assert opt_native_art["variant_key"] != a["variant_key"]
+assert opt_native_art["layout_abi"] == a["layout_abi"]
+assert run("compile", "--request", case / "opt-native.json", "--out-dir", OUT / "artifacts/opt-native", "--reuse")["reused_existing"]
+# --reuse must reject mismatched optimization_passes ([] vs ["safe-perf"]) with exit 8.
+run("compile", "--request", case / "request.json", "--out-dir", OUT / "artifacts/opt-native", "--reuse", code=8)
+# Repeat compile determinism check for safe-perf.
+opt_native_repeat = run("compile", "--request", case / "opt-native.json", "--out-dir", OUT / "artifacts/opt-native-repeat")["result"]
+assert opt_native_repeat["spirv_sha256"] == opt_native_art["spirv_sha256"]
+for opt_env in ("vulkan1.1", "vulkan1.2", "vulkan1.3"):
+    q_env = copy.deepcopy(opt_native)
+    q_env["target_env"] = opt_env
+    put(case / f"opt-{opt_env}.json", q_env)
+    r_env = run("compile", "--request", case / f"opt-{opt_env}.json", "--out-dir", OUT / f"artifacts/opt-{opt_env}")["result"]
+    assert r_env["layout_abi"] == a["layout_abi"]
+opt_ncnn = copy.deepcopy(ncnn)
+opt_ncnn["optimization_passes"] = ["safe-perf"]
+put(case / "opt-ncnn.json", opt_ncnn)
+opt_ncnn_art = run("compile", "--request", case / "opt-ncnn.json", "--out-dir", OUT / "artifacts/opt-ncnn")["result"]
+assert opt_ncnn_art["variant_key"] != ncnn_artifact["variant_key"]
+assert opt_ncnn_art["layout_abi"] == ncnn_artifact["layout_abi"]
+# Unused PushConstant block on vulkan1.0: if ADCE eliminates it, mgst must fail closed (exit 7) rather than silently altering layout_abi.
+unused_pc_src = case / "unused_pc.comp"
+unused_pc_src.write_text("#version 450\nlayout(local_size_x=1) in;\nlayout(binding=0) buffer B { float d[]; };\nlayout(push_constant) uniform parameter { int unused_v; } p;\nvoid main() { d[gl_GlobalInvocationID.x] = 1.0; }\n", encoding="utf-8")
+unused_pc_req = copy.deepcopy(opt_native)
+unused_pc_req["target_env"] = "vulkan1.0"
+unused_pc_req["source"] = {"path": "unused_pc.comp", "sha256": digest(unused_pc_src.read_bytes())}
+put(case / "unused-pc-opt.json", unused_pc_req)
+run("compile", "--request", case / "unused-pc-opt.json", "--out-dir", OUT / "unused-pc-opt", code=7)
+for bad_passes, tag in [(["strip-debug"], "bad-opt-strip"), (["safe-perf", "safe-perf"], "bad-opt-dup"), ([123], "bad-opt-int"), ([None], "bad-opt-null")]:
+    q_bad = copy.deepcopy(request)
+    q_bad["optimization_passes"] = bad_passes
+    put(case / f"{tag}.json", q_bad)
+    run("compile", "--request", case / f"{tag}.json", "--out-dir", OUT / tag, code=3)
+
 summary = {"status": "PASS", "tool_sha256": digest(EXE.read_bytes()), "command_count": len(RECORDS),
            "toolchain_lock_hash": LOCKHASH, "pack": str(OUT / "pack"),
            "pack_manifest_sha256": digest((OUT / "pack/manifest.json").read_bytes()),
