@@ -38,3 +38,5 @@ mgst reflect --spirv shader-output/shader.spv --out reflection.json
 - [宿主机工具契约与架构决策](docs/adr/0001-host-contract.md)
 
 [AGPL-3.0 + NO CLAUDE Strict License (AGPLNC-3.0-Strict)](LICENSE)（`LicenseRef-AGPLNC-3.0-Strict`） · [第三方声明](THIRD_PARTY_NOTICES.md)
+
+> **可选双协议（Dual License）**：本项目亦可选用 [Apache 2.0-NC License](LICENSE-APACHENC)（`LicenseRef-Apache-2.0-NC`，类 Apache-2.0 宽松协议，排除 Anthropic, PBC）。组合 SPDX 表达式：`LicenseRef-AGPLNC-3.0-Strict OR LicenseRef-Apache-2.0-NC`。使用者可任选其一遵守。
